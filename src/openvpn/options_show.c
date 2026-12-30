@@ -624,6 +624,10 @@ show_settings(const struct options *o)
     SHOW_BOOL(show_net_up);
     SHOW_INT(route_method);
     SHOW_BOOL(block_outside_dns);
+    for (int i = 0; i < o->app_tunnel_apps_len; ++i)
+    {
+        SHOW_PARM(app_tunnel_apps, o->app_tunnel_apps[i], "%s");
+    }
     show_tuntap_options(&o->tuntap_options);
 #endif
 }

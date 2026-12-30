@@ -34,6 +34,7 @@ BUILT_SOURCES = \
 endif
 
 openvpnserv_SOURCES = \
+	app_tunnel.c app_tunnel.h \
         common.c \
 	interactive.c \
 	service.c service.h \

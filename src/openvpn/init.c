@@ -1352,6 +1352,51 @@ do_init_traffic_shaper(struct context *c)
     }
 }
 
+/**
+ * --app-tunnel: the driver binds confined apps to the tunnel address, but Windows only
+ * sends a packet out of the tunnel adapter if a route on that adapter covers the
+ * destination (strong host send). The system default route must not move, so instead of
+ * honoring a pushed --redirect-gateway, add catch-all routes on the tunnel adapter with
+ * the highest possible metric: they are never preferred over the real default route
+ * for other traffic, but make every destination reachable for traffic sourced from the
+ * tunnel address.
+ */
+static void
+prepare_app_tunnel_routes(struct options *o)
+{
+#ifdef _WIN32
+    if (!o->app_tunnel_apps_len)
+    {
+        return;
+    }
+
+    static const char *metric = "9999";
+
+    if (!o->routes)
+    {
+        o->routes = new_route_option_list(&o->gc);
+    }
+    if (o->routes->flags & RG_REROUTE_GW)
+    {
+        msg(M_INFO, "app-tunnel: ignoring redirect-gateway, only confined apps use the tunnel");
+    }
+    o->routes->flags &= ~(RG_ENABLE | RG_REROUTE_GW | RG_DEF1 | RG_BLOCK_LOCAL);
+    add_route_to_option_list(o->routes, "0.0.0.0", "0.0.0.0", "vpn_gateway", metric,
+                             o->route_default_table_id);
+
+    if (o->ifconfig_ipv6_local)
+    {
+        if (!o->routes_ipv6)
+        {
+            o->routes_ipv6 = new_route_ipv6_option_list(&o->gc);
+        }
+        o->routes_ipv6->flags &= ~(RG_ENABLE | RG_REROUTE_GW | RG_DEF1 | RG_BLOCK_LOCAL);
+        add_route_ipv6_to_option_list(o->routes_ipv6, "::/0", NULL, metric,
+                                      o->route_default_table_id);
+    }
+#endif
+}
+
 /*
  * Allocate route list structures for IPv4 and IPv6
  * (we do this for IPv4 even if no --route option has been seen, as other
@@ -1701,6 +1746,61 @@ can_preserve_tun(const struct tuntap *tt)
 }
 
 /**
+ * Confine the --app-tunnel executables to the tunnel. Done once, before the first
+ * connection attempt, so the apps are blocked from the start; the service keeps them
+ * confined until this process exits, across reconnects.
+ *
+ * @param c pointer to the connection context
+ */
+static void
+init_app_tunnel(const struct context *c)
+{
+#if defined(_WIN32)
+    for (int i = 0; i < c->options.app_tunnel_apps_len; ++i)
+    {
+        if (!win_app_tunnel_add_app(c->options.msg_channel, c->options.app_tunnel_apps[i]))
+        {
+            msg(M_FATAL, "app-tunnel: initialization failed");
+        }
+    }
+#endif
+}
+
+/**
+ * Register or clear the tunnel addresses used to route --app-tunnel executables.
+ *
+ * @param c  pointer to the connection context
+ * @param up whether the tunnel adapter is configured
+ */
+static void
+update_app_tunnel(const struct context *c, bool up)
+{
+#if defined(_WIN32)
+    if (!c->options.app_tunnel_apps_len)
+    {
+        return;
+    }
+
+    const struct tuntap *tt = c->c1.tuntap;
+    struct in_addr ipv4;
+    const bool have_ipv4 = up && tt && tt->did_ifconfig_setup;
+    const bool have_ipv6 = up && tt && tt->did_ifconfig_ipv6_setup;
+
+    if (have_ipv4)
+    {
+        ipv4.s_addr = htonl(tt->local);
+    }
+
+    if (!win_app_tunnel_set_addresses(c->options.msg_channel, have_ipv4 ? &ipv4 : NULL,
+                                      have_ipv6 ? &tt->local_ipv6 : NULL)
+        && up)
+    {
+        msg(M_FATAL, "app-tunnel: could not register tunnel addresses");
+    }
+#endif
+}
+
+/**
  * Add WFP filters to block traffic to local networks.
  * Depending on the configuration all or just DNS is filtered.
  * This functionality is only available on Windows on all other
@@ -1822,6 +1922,9 @@ do_open_tun(struct context *c, unsigned int *error_flags)
         msg(D_ROUTE, "interactive service msg_channel=%" PRIuPTR, (intptr_t)c->options.msg_channel);
 #endif
 
+        /* adjust routes for --app-tunnel, after all pushed options are applied */
+        prepare_app_tunnel_routes(&c->options);
+
         /* allocate route list structure */
         do_alloc_route_list(c);
 
@@ -1895,6 +1998,7 @@ do_open_tun(struct context *c, unsigned int *error_flags)
                     NULL, "up", c->c2.es);
 
         add_wfp_block(c);
+        update_app_tunnel(c, true);
 
         /* possibly add routes */
         if ((route_order(c->c1.tuntap) == ROUTE_AFTER_TUN) && (!c->options.route_delay_defined))
@@ -1931,6 +2035,7 @@ do_open_tun(struct context *c, unsigned int *error_flags)
         }
 
         add_wfp_block(c);
+        update_app_tunnel(c, true);
     }
     gc_free(&gc);
     return ret;
@@ -2047,6 +2152,7 @@ do_close_tun(struct context *c, bool force)
                     c->c2.es);
 
         del_wfp_block(c, adapter_index);
+        update_app_tunnel(c, false);
 
         /* actually close tun/tap device based on --down-pre flag */
         if (c->options.down_pre)
@@ -2070,6 +2176,7 @@ do_close_tun(struct context *c, bool force)
         }
 
         del_wfp_block(c, adapter_index);
+        update_app_tunnel(c, false);
     }
     gc_free(&gc);
 }
@@ -4549,6 +4656,12 @@ init_instance(struct context *c, const struct env_set *env, const unsigned int f
 
     /* do one-time inits, and possibly become a daemon here */
     do_init_first_time(c);
+
+    /* confine --app-tunnel executables before the first connection attempt */
+    if (c->first_time && c->mode == CM_P2P)
+    {
+        init_app_tunnel(c);
+    }
 
 #ifdef ENABLE_PLUGIN
     /* initialize plugins */

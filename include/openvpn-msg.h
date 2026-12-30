@@ -48,7 +48,9 @@ typedef enum
     msg_set_mtu,
     msg_add_wins_cfg,
     msg_del_wins_cfg,
-    msg_create_adapter
+    msg_create_adapter,
+    msg_add_app_tunnel_app,
+    msg_set_app_tunnel_addresses,
 } message_type_t;
 
 typedef struct
@@ -192,5 +194,32 @@ typedef struct
     message_header_t header;
     adapter_type_t adapter_type;
 } create_adapter_message_t;
+
+/*
+ * Per-application tunneling (--app-tunnel).
+ *
+ * The client sends one msg_add_app_tunnel_app per configured executable before the
+ * tunnel comes up. The first one engages the openvpn-app-tunnel driver in include
+ * mode: from then on the listed applications, and processes started by them, can
+ * only communicate through the tunnel and are blocked while it is down.
+ *
+ * msg_set_app_tunnel_addresses registers the tunnel addresses once the adapter is
+ * configured and clears them (all zero) when it goes down. Enforcement ends when
+ * the client process exits.
+ */
+#define APP_TUNNEL_PATH_MAX 512
+
+typedef struct
+{
+    message_header_t header;
+    WCHAR path[APP_TUNNEL_PATH_MAX]; /* absolute Win32 path, zero terminated */
+} app_tunnel_app_message_t;
+
+typedef struct
+{
+    message_header_t header;
+    struct in_addr tunnel_ipv4;   /* all zero when not available */
+    struct in6_addr tunnel_ipv6;  /* all zero when not available */
+} app_tunnel_addresses_message_t;
 
 #endif /* ifndef OPENVPN_MSG_H_ */

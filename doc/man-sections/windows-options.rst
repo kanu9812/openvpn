@@ -16,6 +16,23 @@ errors.
   after a reboot, or if the driver is unloaded and reloaded. This
   directive can only be used by an administrator.
 
+--app-tunnel exe
+  *(Client only)* Route only the executable ``exe`` (an absolute path) and
+  processes it starts through the tunnel. All other applications keep using
+  the regular network. Can be specified up to 64 times.
+
+  The listed applications are confined from the moment OpenVPN starts until
+  it exits: while the tunnel is down, including between reconnects, their
+  traffic is blocked instead of leaking to the regular network. Loopback
+  traffic is always allowed.
+
+  A pushed ``--redirect-gateway`` is ignored; OpenVPN instead adds
+  catch-all routes with the highest metric on the tunnel adapter so the
+  confined applications can reach every destination through it.
+
+  Requires the interactive service and the ``openvpn-app-tunnel`` kernel
+  driver. Only one OpenVPN instance can use this option at a time.
+
 --block-outside-dns
   Block DNS servers on other network adapters to prevent DNS leaks. This
   option prevents any application from accessing TCP or UDP port 53 except

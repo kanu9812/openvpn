@@ -300,6 +300,26 @@ bool win_wfp_block(const NET_IFINDEX index, const HANDLE msg_channel, BOOL dns_o
 bool win_wfp_uninit(const NET_IFINDEX index, const HANDLE msg_channel);
 
 /**
+ * Ask the interactive service to confine an executable to the tunnel (--app-tunnel).
+ * Enforcement starts immediately and lasts until this process exits.
+ *
+ * @param msg_channel  interactive service pipe
+ * @param path         absolute path of the executable, UTF-8
+ *
+ * @return true on success
+ */
+bool win_app_tunnel_add_app(const HANDLE msg_channel, const char *path);
+
+/**
+ * Register the current tunnel addresses for --app-tunnel. Pass NULL for an
+ * address family without a tunnel address, or for both when the tunnel is down.
+ *
+ * @return true on success
+ */
+bool win_app_tunnel_set_addresses(const HANDLE msg_channel, const struct in_addr *ipv4,
+                                  const struct in6_addr *ipv6);
+
+/**
  * @brief Get Windows version string with architecture info.
  *
  * @param gc gc arena to allocate string.

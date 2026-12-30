@@ -34,6 +34,7 @@ endfunction()
 
 add_common_options(openvpnserv)
 target_sources(openvpnserv PRIVATE
+    app_tunnel.c app_tunnel.h
     common.c
     interactive.c
     service.c service.h
@@ -101,6 +102,7 @@ if (BUILD_TESTING)
     endforeach()
 
     target_sources(test_openvpnserv PRIVATE
+        app_tunnel.c app_tunnel.h
         common.c
         validate.c
         ../openvpn/wfp_block.c ../openvpn/wfp_block.h

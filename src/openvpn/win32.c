@@ -1302,6 +1302,79 @@ out:
 }
 
 bool
+win_app_tunnel_add_app(const HANDLE msg_channel, const char *path)
+{
+    struct gc_arena gc = gc_new();
+    bool ret = false;
+    ack_message_t ack;
+    app_tunnel_app_message_t data = { .header = { msg_add_app_tunnel_app,
+                                                  sizeof(app_tunnel_app_message_t), 0 } };
+
+    const wchar_t *wpath = wide_string(path, &gc);
+    if (!wpath || wcslen(wpath) >= _countof(data.path))
+    {
+        msg(M_WARN, "app-tunnel: path too long: %s", path);
+        goto out;
+    }
+    wcscpy_s(data.path, _countof(data.path), wpath);
+
+    if (!send_msg_iservice(msg_channel, &data, sizeof(data), &ack, "app-tunnel"))
+    {
+        goto out;
+    }
+
+    if (ack.error_number != NO_ERROR)
+    {
+        msg(M_WARN, "app-tunnel: confining %s failed: %s [status=0x%lx]", path,
+            strerror_win32(ack.error_number, &gc), ack.error_number);
+        goto out;
+    }
+
+    msg(M_INFO, "app-tunnel: %s is confined to the tunnel", path);
+    ret = true;
+out:
+    gc_free(&gc);
+    return ret;
+}
+
+bool
+win_app_tunnel_set_addresses(const HANDLE msg_channel, const struct in_addr *ipv4,
+                             const struct in6_addr *ipv6)
+{
+    struct gc_arena gc = gc_new();
+    bool ret = false;
+    ack_message_t ack;
+    app_tunnel_addresses_message_t data = { .header = { msg_set_app_tunnel_addresses,
+                                                        sizeof(app_tunnel_addresses_message_t), 0 } };
+
+    if (ipv4)
+    {
+        data.tunnel_ipv4 = *ipv4;
+    }
+    if (ipv6)
+    {
+        data.tunnel_ipv6 = *ipv6;
+    }
+
+    if (!send_msg_iservice(msg_channel, &data, sizeof(data), &ack, "app-tunnel"))
+    {
+        goto out;
+    }
+
+    if (ack.error_number != NO_ERROR)
+    {
+        msg(M_WARN, "app-tunnel: registering tunnel addresses failed: %s [status=0x%lx]",
+            strerror_win32(ack.error_number, &gc), ack.error_number);
+        goto out;
+    }
+
+    ret = true;
+out:
+    gc_free(&gc);
+    return ret;
+}
+
+bool
 win_wfp_uninit(const NET_IFINDEX index, const HANDLE msg_channel)
 {
     dmsg(D_LOW, "Uninitializing WFP");

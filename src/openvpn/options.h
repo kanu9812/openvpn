@@ -702,6 +702,11 @@ struct options
     int route_method;
     bool block_outside_dns;
     enum tun_driver_type windows_driver;
+
+    /* --app-tunnel: only these executables use the tunnel */
+#define MAX_APP_TUNNEL_APPS 64
+    const char *app_tunnel_apps[MAX_APP_TUNNEL_APPS];
+    int app_tunnel_apps_len;
 #endif
 
     /** Whether the data channel uses the DATA_V2 header (peer-id).

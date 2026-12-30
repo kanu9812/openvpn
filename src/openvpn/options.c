@@ -757,6 +757,10 @@ static const char usage_message[] =
     "--show-net-up   : Show " PACKAGE_NAME "'s view of routing table and net adapter list\n"
     "                  after TAP adapter is up and routes have been added.\n"
     "--block-outside-dns   : Block DNS on other network adapters to prevent DNS leaks\n"
+    "--app-tunnel exe      : Only the given executable (repeatable) and processes it\n"
+    "                        starts use the tunnel; they are blocked while it is down.\n"
+    "                        Requires the interactive service and the\n"
+    "                        openvpn-app-tunnel driver.\n"
     "Windows Standalone Options:\n"
     "\n"
     "--show-adapters : Show all TAP-Windows adapters.\n"
@@ -2557,6 +2561,13 @@ options_postprocess_verify(const struct options *o)
     }
 
     dns_options_verify(M_FATAL, &o->dns_options);
+
+#ifdef _WIN32
+    if (o->app_tunnel_apps_len && !o->msg_channel)
+    {
+        msg(M_USAGE, "--app-tunnel requires the interactive service");
+    }
+#endif
 
     if (o->handshake_window <= o->tls_timeout)
     {
@@ -6608,6 +6619,16 @@ add_option(struct options *options, char *p[], bool is_inline, const char *file,
     {
         VERIFY_PERMISSION(OPT_P_DHCPDNS);
         options->block_outside_dns = true;
+    }
+    else if (streq(p[0], "app-tunnel") && p[1] && !p[2])
+    {
+        VERIFY_PERMISSION(OPT_P_GENERAL);
+        if (options->app_tunnel_apps_len == MAX_APP_TUNNEL_APPS)
+        {
+            msg(msglevel, "--app-tunnel can be used at most %d times", MAX_APP_TUNNEL_APPS);
+            goto err;
+        }
+        options->app_tunnel_apps[options->app_tunnel_apps_len++] = p[1];
     }
     else if (streq(p[0], "rdns-internal") && !p[1])
     /* standalone method for internal use

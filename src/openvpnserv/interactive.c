@@ -40,6 +40,7 @@
 #include "openvpn-msg.h"
 #include "validate.h"
 #include "wfp_block.h"
+#include "app_tunnel.h"
 
 #define IO_TIMEOUT 2000 /*ms*/
 
@@ -118,6 +119,8 @@ typedef union
     set_mtu_message_t mtu;
     wins_cfg_message_t wins;
     create_adapter_message_t create_adapter;
+    app_tunnel_app_message_t app_tunnel_app;
+    app_tunnel_addresses_message_t app_tunnel_addresses;
 } pipe_message_t;
 
 typedef struct
@@ -3271,9 +3274,40 @@ HandleCreateAdapterMessage(const create_adapter_message_t *msg)
     return ExecCommand(cmd, args, 10000);
 }
 
+/*
+ * The app tunnel session lives as long as the OpenVPN process it was created for and is
+ * torn down after that process exits, so confined applications are blocked until then.
+ */
+static DWORD
+HandleAppTunnelAppMessage(const app_tunnel_app_message_t *msg, app_tunnel_t **app_tunnel)
+{
+    if (wmemchr(msg->path, L'\0', _countof(msg->path)) == NULL)
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    if (!*app_tunnel && !(*app_tunnel = app_tunnel_new()))
+    {
+        return ERROR_OUTOFMEMORY;
+    }
+
+    return app_tunnel_add_app(*app_tunnel, msg->path);
+}
+
+static DWORD
+HandleAppTunnelAddressesMessage(const app_tunnel_addresses_message_t *msg, app_tunnel_t *app_tunnel)
+{
+    if (!app_tunnel)
+    {
+        return ERROR_INVALID_STATE;
+    }
+
+    return app_tunnel_set_addresses(app_tunnel, &msg->tunnel_ipv4, &msg->tunnel_ipv6);
+}
+
 static VOID
 HandleMessage(HANDLE pipe, PPROCESS_INFORMATION proc_info, DWORD bytes, DWORD count,
-              LPHANDLE events, undo_lists_t *lists)
+              LPHANDLE events, undo_lists_t *lists, app_tunnel_t **app_tunnel)
 {
     pipe_message_t msg;
     ack_message_t ack = {
@@ -3369,6 +3403,21 @@ HandleMessage(HANDLE pipe, PPROCESS_INFORMATION proc_info, DWORD bytes, DWORD co
             if (msg.header.size == sizeof(msg.create_adapter))
             {
                 ack.error_number = HandleCreateAdapterMessage(&msg.create_adapter);
+            }
+            break;
+
+        case msg_add_app_tunnel_app:
+            if (msg.header.size == sizeof(msg.app_tunnel_app))
+            {
+                ack.error_number = HandleAppTunnelAppMessage(&msg.app_tunnel_app, app_tunnel);
+            }
+            break;
+
+        case msg_set_app_tunnel_addresses:
+            if (msg.header.size == sizeof(msg.app_tunnel_addresses))
+            {
+                ack.error_number =
+                    HandleAppTunnelAddressesMessage(&msg.app_tunnel_addresses, *app_tunnel);
             }
             break;
 
@@ -3599,6 +3648,7 @@ RunOpenvpn(LPVOID p)
     WCHAR *cmdline = NULL;
     size_t cmdline_size;
     undo_lists_t undo_lists;
+    app_tunnel_t *app_tunnel = NULL;
     WCHAR errmsg[512] = L"";
     BOOL flush_pipe = TRUE;
 
@@ -3956,7 +4006,7 @@ RunOpenvpn(LPVOID p)
             break;
         }
 
-        HandleMessage(ovpn_pipe, &proc_info, bytes, 1, &exit_event, &undo_lists);
+        HandleMessage(ovpn_pipe, &proc_info, bytes, 1, &exit_event, &undo_lists, &app_tunnel);
     }
 
     WaitForSingleObject(proc_info.hProcess, IO_TIMEOUT);
@@ -3972,6 +4022,7 @@ RunOpenvpn(LPVOID p)
         ReturnError(pipe, ERROR_OPENVPN_STARTUP, buf, 1, &exit_event);
     }
     Undo(&undo_lists);
+    app_tunnel_close(app_tunnel);
 
 out:
     if (flush_pipe)
