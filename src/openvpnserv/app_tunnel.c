@@ -28,6 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN64
+
 /*
  * Driver ABI, mirrored from openvpn-app-tunnel (src/defs/ioctl.h, initialize.h,
  * config.h, process.h, ipaddr.h). Keep in sync with the driver.
@@ -85,6 +87,14 @@ typedef struct
     IN6_ADDR TunnelIpv6;
     IN6_ADDR InternetIpv6;
 } st_ip_addresses_t;
+
+/* These layouts are the driver's 64-bit ABI; there is no 32-bit driver. */
+static_assert(sizeof(st_initialize_t) == 36, "ST_INITIALIZE layout");
+static_assert(sizeof(st_configuration_header_t) == 16, "ST_CONFIGURATION_HEADER layout");
+static_assert(sizeof(st_configuration_entry_t) == 16, "ST_CONFIGURATION_ENTRY layout");
+static_assert(sizeof(st_process_discovery_header_t) == 16, "ST_PROCESS_DISCOVERY_HEADER layout");
+static_assert(sizeof(st_process_discovery_entry_t) == 32, "ST_PROCESS_DISCOVERY_ENTRY layout");
+static_assert(sizeof(st_ip_addresses_t) == 40, "ST_IP_ADDRESSES layout");
 
 #define APP_TUNNEL_DEVICE L"\\\\.\\OPENVPNAPPTUNNEL"
 #define APP_TUNNEL_SERVICE L"openvpn-app-tunnel"
@@ -245,6 +255,7 @@ register_processes(HANDLE device)
     struct proc
     {
         DWORD pid, ppid;
+        ULONGLONG created; /* 0 when unknown */
         WCHAR *name;
         USHORT len;
     } *procs = malloc(cap * sizeof(*procs));
@@ -269,6 +280,7 @@ register_processes(HANDLE device)
         struct proc *p = &procs[count++];
         p->pid = pe.th32ProcessID;
         p->ppid = pe.th32ParentProcessID;
+        p->created = 0;
         p->name = NULL;
         p->len = 0;
 
@@ -276,6 +288,12 @@ register_processes(HANDLE device)
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
         if (h)
         {
+            FILETIME created, unused1, unused2, unused3;
+            if (GetProcessTimes(h, &created, &unused1, &unused2, &unused3))
+            {
+                p->created = ((ULONGLONG)created.dwHighDateTime << 32) | created.dwLowDateTime;
+            }
+
             WCHAR buf[1024];
             DWORD n = GetProcessImageFileNameW(h, buf, _countof(buf));
             if (n > 0 && (p->name = malloc(n * sizeof(WCHAR))) != NULL)
@@ -288,6 +306,32 @@ register_processes(HANDLE device)
         }
     }
     CloseHandle(snapshot);
+
+    /*
+     * The snapshot reports the PID a process's parent had, which may since have been
+     * reused by an unrelated process. Keep a parent link only if that process exists and
+     * provably started before the child; otherwise the driver could attribute the wrong
+     * ancestry and confine (or follow a cycle through) unrelated processes.
+     */
+    for (size_t i = 0; err == NO_ERROR && i < count; ++i)
+    {
+        struct proc *child = &procs[i];
+        const struct proc *parent = NULL;
+
+        for (size_t j = 0; child->ppid != 0 && j < count; ++j)
+        {
+            if (procs[j].pid == child->ppid && j != i)
+            {
+                parent = &procs[j];
+                break;
+            }
+        }
+
+        if (!parent || !parent->created || !child->created || parent->created > child->created)
+        {
+            child->ppid = 0;
+        }
+    }
 
     if (err == NO_ERROR)
     {
@@ -531,3 +575,43 @@ app_tunnel_close(app_tunnel_t *at)
     }
     free(at);
 }
+
+#else /* ifdef _WIN64 */
+
+/* The openvpn-app-tunnel driver only exists for 64-bit Windows. */
+
+struct app_tunnel
+{
+    int unused;
+};
+
+app_tunnel_t *
+app_tunnel_new(void)
+{
+    return calloc(1, sizeof(app_tunnel_t));
+}
+
+DWORD
+app_tunnel_add_app(app_tunnel_t *at, const WCHAR *path)
+{
+    (void)at;
+    MsgToEventLog(M_ERR, L"app-tunnel: not supported on 32-bit Windows (%ls)", path);
+    return ERROR_NOT_SUPPORTED;
+}
+
+DWORD
+app_tunnel_set_addresses(app_tunnel_t *at, const struct in_addr *ipv4, const struct in6_addr *ipv6)
+{
+    (void)at;
+    (void)ipv4;
+    (void)ipv6;
+    return ERROR_NOT_SUPPORTED;
+}
+
+void
+app_tunnel_close(app_tunnel_t *at)
+{
+    free(at);
+}
+
+#endif /* ifdef _WIN64 */

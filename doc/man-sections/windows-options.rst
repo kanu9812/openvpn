@@ -30,6 +30,11 @@ errors.
   catch-all routes with the highest metric on the tunnel adapter so the
   confined applications can reach every destination through it.
 
+  Traffic is attributed to the process that sends it. Name lookups that go
+  through the Windows DNS Client service, and other requests handed to
+  system services (e.g. BITS), are sent by those services and therefore
+  do not use the tunnel.
+
   Requires the interactive service and the ``openvpn-app-tunnel`` kernel
   driver. Only one OpenVPN instance can use this option at a time.
 
