@@ -459,8 +459,12 @@ GetStartupData(HANDLE pipe, STARTUP_DATA *sud)
         goto err;
     }
 
+    /*
+     * Directory, options and stdin. Bounded by the CreateProcess command line limit
+     * (32767 wchars) the options end up in; --app-tunnel paths make them long.
+     */
     size = bytes / sizeof(*data);
-    if ((size == 0) || (size > 4096)) /* our startup data is 1024 wchars at the moment */
+    if ((size == 0) || (size > 32768))
     {
         MsgToEventLog(M_SYSERR, L"malformed startup data: %zu bytes received", size);
         ReturnError(pipe, ERROR_STARTUP_DATA, L"GetStartupData", 1, &exit_event);
